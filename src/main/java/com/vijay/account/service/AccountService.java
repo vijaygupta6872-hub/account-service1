@@ -2,10 +2,14 @@ package com.vijay.account.service;
 
 import com.vijay.account.dto.AccountBalanceResponse;
 import com.vijay.account.dto.AccountDetailsResponse;
+import com.vijay.account.dto.MetricsResponse;
 import com.vijay.account.dto.TransactionRequest;
 import com.vijay.account.dto.TransactionResponse;
 import com.vijay.account.entity.AccountTransaction;
+import com.vijay.account.entity.TransactionType;
 import com.vijay.account.repository.AccountTransactionRepository;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
@@ -15,6 +19,9 @@ import java.util.List;
 @Service
 public class AccountService {
 
+    private static final Logger log = LoggerFactory.getLogger(AccountService.class);
+
+    private static final String SERVICE_NAME = "account-service";
     private static final String STATUS_APPLIED = "APPLIED";
     private static final String STATUS_DUPLICATE = "DUPLICATE";
     private static final String DEFAULT_CURRENCY = "UNKNOWN";
@@ -28,7 +35,14 @@ public class AccountService {
     @Transactional
     public TransactionResponse applyTransaction(String accountId, TransactionRequest request, String traceId) {
         return transactionRepository.findByEventId(request.eventId())
-                .map(existingTransaction -> toTransactionResponse(existingTransaction, traceId, STATUS_DUPLICATE))
+                .map(existingTransaction -> {
+                    log.info(
+                            "duplicate transaction received eventId={} accountId={}",
+                            request.eventId(),
+                            accountId
+                    );
+                    return toTransactionResponse(existingTransaction, traceId, STATUS_DUPLICATE);
+                })
                 .orElseGet(() -> {
                     AccountTransaction transaction = new AccountTransaction(
                             request.eventId(),
@@ -41,12 +55,21 @@ public class AccountService {
                     );
 
                     AccountTransaction savedTransaction = transactionRepository.save(transaction);
+                    log.info(
+                            "transaction applied eventId={} accountId={} type={} amount={} currency={}",
+                            savedTransaction.getEventId(),
+                            savedTransaction.getAccountId(),
+                            savedTransaction.getType(),
+                            savedTransaction.getAmount(),
+                            savedTransaction.getCurrency()
+                    );
                     return toTransactionResponse(savedTransaction, traceId, STATUS_APPLIED);
                 });
     }
 
     @Transactional(readOnly = true)
     public AccountBalanceResponse getBalance(String accountId, String traceId) {
+        log.info("balance lookup requested accountId={}", accountId);
         BigDecimal balance = calculateBalance(accountId);
         String currency = resolveCurrency(accountId);
 
@@ -64,6 +87,17 @@ public class AccountService {
                 .toList();
 
         return new AccountDetailsResponse(accountId, balance, currency, recentTransactions);
+    }
+
+    @Transactional(readOnly = true)
+    public MetricsResponse getMetrics() {
+        return new MetricsResponse(
+                SERVICE_NAME,
+                transactionRepository.count(),
+                transactionRepository.countByType(TransactionType.CREDIT),
+                transactionRepository.countByType(TransactionType.DEBIT),
+                transactionRepository.countDistinctAccountIds()
+        );
     }
 
     @Transactional(readOnly = true)
